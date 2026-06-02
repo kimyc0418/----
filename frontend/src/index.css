@@ -1539,3 +1539,9 @@ body {
   line-height: 1.4;
   animation: warningPulse 0.3s ease-out;
 }
+
+/* Custom Template Deletion Button Hover Style */
+.delete-custom-template-btn:hover {
+  background-color: rgba(239, 68, 68, 0.08) !important;
+  color: var(--danger-hover) !important;
+}

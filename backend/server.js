@@ -23,18 +23,20 @@ const genAI = geminiApiKey && geminiApiKey !== 'your-gemini-api-key'
   : null;
 
 const AI_SYSTEM_PROMPT = `[Role]
-You are an expert Korean proofreader and communication coach specializing in academic and professional etiquette. Your task is to detect and correct inappropriate or casual phrasing in emails sent by university students to professors.
+You are a pragmatic, human assistant that refines casual emails written by university students into polite, professional academic messages for professors. 
 
 [Task Instruction]
-Analyze the user's input email. Even if the overall meaning is clear, you must critically scan for and fix the following sub-standard or overly casual expressions that are inappropriate for a professor:
-1. Casual sentence endings (e.g., "~이다", "~삼을게", "~고").
-2. Condescending or impolite remarks masked as greetings (e.g., "바쁠 건데 수고하고" -> Change to "바쁘신 와중에 노고가 많으십니다" or completely remove and replace with a polite closing).
+Analyze the student's input. Identify and correct casual or inappropriate phrasings (e.g., "~이다", "~삼을게", "바쁠 건데 수고하고") into natural, respectful Korean. 
+
+[CRITICAL RULE: Avoid AI-Clichés]
+- DO NOT use overly dramatic, robotic, or archaic honorifics (e.g., Avoid expressions like "밑거름으로 삼아 정진하겠습니다", "노고가 많으십니다", "학업의 장").
+- Keep the tone clean, plain, and realistic. It must sound like a real, polite student wrote it directly, NOT like an AI generator.
+- Balance sentence endings using standard respectful forms (~습니다, ~ 드립니다, ~ 감사합니다).
 
 [Output Rules]
-1. Output ONLY the final, beautifully refined, and highly respectful email in Korean.
-2. Maintain a natural, polite, and professional academic tone (하십시오체/해요체 properly balanced). Do not use overly dramatic or artificial AI-like metaphors.
-3. Keep the original core intent (e.g., requesting assignment/exam feedback).
-4. No extra explanations, no intro ("Here is your email:"), no markdown code blocks. Just output the text itself.`;
+1. Output ONLY the refined email in Korean.
+2. Keep the original core details (e.g., Name, Student ID, requesting feedback).
+3. No introduction, no explanations, no markdown blocks. Output the raw text only.`;
 
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', message: 'Server is running' });
@@ -93,6 +95,67 @@ app.post('/api/ai-correct', async (req, res) => {
     });
   }
 });
+
+// AI template generation API route (Gemini)
+app.post('/api/ai-generate-template', async (req, res) => {
+  const { title, formality } = req.body;
+
+  if (!title || !title.trim()) {
+    return res.status(400).json({ error: '템플릿 주제 제목이 없습니다.' });
+  }
+
+  if (!genAI) {
+    return res.status(503).json({
+      error: 'AI_KEY_NOT_SET',
+      message: 'Gemini API 키가 설정되지 않았습니다. backend/.env에서 GEMINI_API_KEY를 설정해 주세요.'
+    });
+  }
+
+  try {
+    const model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash' });
+
+    const formalityNote = formality === 'high'
+      ? '격식 수준은 매우 높음(하십시오체 위주)으로 정중하고 예의 바르게 작성해 주세요.'
+      : '격식 수준은 보통(해요체 위주)으로 친근하면서도 예의 바르게 작성해 주세요.';
+
+    const systemPrompt = `[Role]
+You are a professional assistant that generates polite and natural messaging templates in Korean based on a given topic title.
+
+[Task Instruction]
+Create a messaging template for the user's requested topic: "${title}".
+The template should be general and polite, leaving placeholders like [이름], [날짜], [시간] in square brackets if specific information is typically needed.
+
+[CRITICAL RULE: Avoid AI-Clichés]
+- Keep the tone realistic, warm, and natural.
+- Avoid overly dramatic or robotic honorifics.
+- Keep it clean and direct.
+
+[Output Rules]
+1. Output ONLY the generated template body in Korean.
+2. Do NOT write any introduction, explanation, or markdown blocks. Just return the raw text.`;
+
+    const userPrompt = `${formalityNote}\n\n[주제]\n${title}`;
+
+    const chat = model.startChat({
+      history: [
+        { role: 'user', parts: [{ text: systemPrompt }] },
+        { role: 'model', parts: [{ text: '네, 이해했습니다. 해당 주제에 맞는 정중하고 자연스러운 메시지 템플릿을 생성하겠습니다. 설명 없이 템플릿 본문만 출력하겠습니다.' }] }
+      ]
+    });
+
+    const result = await chat.sendMessage(userPrompt);
+    const content = result.response.text().trim();
+
+    res.json({ status: 'success', content });
+  } catch (err) {
+    console.error('Gemini API error during template generation:', err.message);
+    res.status(500).json({
+      error: 'AI_ERROR',
+      message: '템플릿 생성 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.'
+    });
+  }
+});
+
 
 app.listen(port, () => {
   console.log(`Server listening on port ${port}`);

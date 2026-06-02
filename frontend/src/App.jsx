@@ -90,15 +90,38 @@ export default function App() {
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
   const [previewPlatform, setPreviewPlatform] = useState('kakao'); // 'kakao' | 'sms' | 'line'
 
+  // Custom Templates state matching Kotlin CustomTemplate schema
+  const [customTemplates, setCustomTemplates] = useState(() => {
+    const saved = localStorage.getItem('custom_templates');
+    return saved ? JSON.parse(saved) : [];
+  });
+  const [isCustomTempModalOpen, setIsCustomTempModalOpen] = useState(false);
+  const [customTempTitle, setCustomTempTitle] = useState('');
+  const [customTempFormality, setCustomTempFormality] = useState('high');
+  const [customTempContent, setCustomTempContent] = useState('');
+  const [isGeneratingCustomTemp, setIsGeneratingCustomTemp] = useState(false);
+  const [customTempError, setCustomTempError] = useState('');
+
   // 1. Get current selected situation
   const currentSituation = situations.find((s) => s.id === selectedSitId);
+  const selectedCustomTemplate = customTemplates.find((t) => t.id === selectedSitId);
+
+  const getPartnerName = () => {
+    if (currentSituation) {
+      return currentSituation.label.split('께')[0] || '받는 사람';
+    }
+    if (selectedCustomTemplate) {
+      return '받는 사람';
+    }
+    return '받는 사람';
+  };
 
   // 2. Load templates for current situation & formality
   const currentTemplates = currentSituation
     ? currentSituation.templates.filter((t) => t.formality === formality)
     : [];
 
-  // Reset inputs when situation changes
+  // Reset inputs and load custom template when selection changes
   useEffect(() => {
     if (isLoadingFavoriteRef.current) {
       isLoadingFavoriteRef.current = false;
@@ -114,8 +137,12 @@ export default function App() {
     } else {
       setInputValues({});
       setIssues([]);
+      const isCustomTemplate = customTemplates.find((t) => t.id === selectedSitId);
+      if (isCustomTemplate) {
+        setMessage(isCustomTemplate.content);
+      }
     }
-  }, [selectedSitId]);
+  }, [selectedSitId, customTemplates]);
 
   // 3. Debounced API and Local Checker for spelling & grammar
   useEffect(() => {
@@ -252,15 +279,88 @@ export default function App() {
   // Dropdown list handler (appends a special option to add new situation)
   const dropdownOptions = [
     ...situations.map((s) => ({ value: s.id, label: s.label, icon: s.icon })),
-    { value: 'ADD_NEW_TRIGGER', label: '+ 직접 상황 추가하기', icon: '✨' },
+    ...customTemplates.map((t) => ({ value: t.id, label: t.title, icon: '✨' })),
+    { value: 'ADD_NEW_TRIGGER', label: '+ 직접 상황 추가하기', icon: '📝' },
+    { value: 'ADD_CUSTOM_TEMPLATE_TRIGGER', label: '+ AI로 커스텀 템플릿 생성', icon: '✨' },
   ];
 
   const handleDropdownChange = (val) => {
     if (val === 'ADD_NEW_TRIGGER') {
       setIsModalOpen(true);
+    } else if (val === 'ADD_CUSTOM_TEMPLATE_TRIGGER') {
+      setIsCustomTempModalOpen(true);
     } else {
       setSelectedSitId(val);
     }
+  };
+
+  const handleDeleteCustomTemplate = (id) => {
+    if (window.confirm('이 커스텀 템플릿을 삭제하시겠습니까?')) {
+      const updated = customTemplates.filter((t) => t.id !== id);
+      setCustomTemplates(updated);
+      localStorage.setItem('custom_templates', JSON.stringify(updated));
+      setSelectedSitId('');
+      setMessage('');
+    }
+  };
+
+  const handleGenerateCustomTemplateAI = async () => {
+    if (!customTempTitle.trim()) {
+      alert('템플릿 주제/제목을 먼저 입력해 주세요.');
+      return;
+    }
+    setIsGeneratingCustomTemp(true);
+    setCustomTempContent('');
+    setCustomTempError('');
+    try {
+      const response = await fetch('http://localhost:5000/api/ai-generate-template', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: customTempTitle, formality: customTempFormality }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        if (data.error === 'AI_KEY_NOT_SET') {
+          setCustomTempError('🔑 Gemini API 키가 설정되지 않았습니다. backend/.env 파일에서 GEMINI_API_KEY를 입력해 주세요.');
+        } else {
+          setCustomTempError(data.message || '템플릿 생성 중 오류가 발생했습니다.');
+        }
+      } else {
+        setCustomTempContent(data.content);
+      }
+    } catch (err) {
+      setCustomTempError('서버에 연결할 수 없습니다. 백엔드 서버가 실행 중인지 확인해 주세요.');
+    } finally {
+      setIsGeneratingCustomTemp(false);
+    }
+  };
+
+  const handleAddCustomTemplate = (e) => {
+    e.preventDefault();
+    if (!customTempTitle.trim() || !customTempContent.trim()) {
+      alert('템플릿 제목과 본문은 필수 항목입니다.');
+      return;
+    }
+
+    const newTemplate = {
+      id: `custom_temp_${Date.now()}`,
+      title: customTempTitle.trim(),
+      content: customTempContent,
+      isCustom: true
+    };
+
+    const updatedTemplates = [...customTemplates, newTemplate];
+    setCustomTemplates(updatedTemplates);
+    localStorage.setItem('custom_templates', JSON.stringify(updatedTemplates));
+
+    // Automatically select the newly created template
+    setSelectedSitId(newTemplate.id);
+
+    // Reset and close
+    setCustomTempTitle('');
+    setCustomTempContent('');
+    setCustomTempFormality('high');
+    setIsCustomTempModalOpen(false);
   };
 
   const handleInputChange = (key, value) => {
@@ -585,7 +685,41 @@ export default function App() {
           {activeTab === 'situation' ? (
             <>
               <div className="step-header" style={{ marginTop: '8px' }}>
-                <span className="step-title">Step 1. 발송 상황 선택</span>
+                <span className="step-title">
+                  Step 1. 발송 상황 선택
+                  {selectedCustomTemplate && (
+                    <span className="template-badge template-badge-high" style={{ marginLeft: '8px', display: 'inline-flex', alignItems: 'center' }}>
+                      커스텀
+                    </span>
+                  )}
+                </span>
+                {selectedCustomTemplate && (
+                  <button
+                    type="button"
+                    className="delete-custom-template-btn"
+                    onClick={() => handleDeleteCustomTemplate(selectedSitId)}
+                    title="커스텀 템플릿 삭제"
+                    style={{
+                      background: 'none',
+                      border: 'none',
+                      color: 'var(--danger-color)',
+                      cursor: 'pointer',
+                      fontSize: '0.85rem',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '4px',
+                      padding: '4px 8px',
+                      borderRadius: 'var(--border-radius-sm)',
+                      transition: 'var(--transition)'
+                    }}
+                  >
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <polyline points="3 6 5 6 21 6"></polyline>
+                      <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+                    </svg>
+                    템플릿 삭제
+                  </button>
+                )}
               </div>
               <Dropdown
                 options={dropdownOptions}
@@ -603,12 +737,13 @@ export default function App() {
               ) : (
                 <div className="favorite-cards-grid">
                   {favorites.map((fav) => {
-                    const sit = situations.find((s) => s.id === fav.selectedSitId);
+                    const sit = situations.find((s) => s.id === fav.selectedSitId) || customTemplates.find((t) => t.id === fav.selectedSitId);
+                    const icon = sit ? (sit.icon || '✨') : '💬';
                     return (
                       <div key={fav.id} className="favorite-card">
                         <div className="favorite-card-body" onClick={() => handleLoadFavorite(fav)}>
                           <div className="favorite-card-title-row">
-                            <span className="favorite-card-icon">{sit ? sit.icon : '💬'}</span>
+                            <span className="favorite-card-icon">{icon}</span>
                             <span className="favorite-card-name">{fav.name}</span>
                             <span className={`template-badge ${fav.formality === 'high' ? 'template-badge-high' : 'template-badge-low'}`}>
                               {fav.formality === 'high' ? '격식 높음' : '격식 보통'}
@@ -661,6 +796,17 @@ export default function App() {
               ))}
             </div>
             <WarningText message={getWarningMessage()} />
+          </section>
+        )}
+
+        {activeTab === 'situation' && selectedCustomTemplate && (
+          <section className="step-section" style={{ borderLeft: '4px solid var(--primary-color)' }}>
+            <div className="step-header">
+              <span className="step-title">Step 2. 필수 정보 입력</span>
+            </div>
+            <p style={{ fontSize: '0.825rem', color: 'var(--text-secondary)', margin: '4px 0', lineHeight: '1.5' }}>
+              ✨ AI가 생성한 커스텀 템플릿입니다. 변수 입력란 없이 아래 4단계 본문 작성창에서 내용을 바로 자유롭게 수정하여 완성해 보세요.
+            </p>
           </section>
         )}
 
@@ -935,6 +1081,95 @@ export default function App() {
         </div>
       )}
 
+      {/* Modal - AI로 커스텀 템플릿 생성 */}
+      {isCustomTempModalOpen && (
+        <div className="modal-overlay">
+          <form className="modal-content" onSubmit={handleAddCustomTemplate}>
+            <div className="modal-header">
+              <h3 className="modal-title">✨ AI 커스텀 템플릿 생성</h3>
+              <button
+                type="button"
+                className="modal-close-btn"
+                onClick={() => setIsCustomTempModalOpen(false)}
+              >
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <line x1="18" y1="6" x2="6" y2="18"></line>
+                  <line x1="6" y1="6" x2="18" y2="18"></line>
+                </svg>
+              </button>
+            </div>
+
+            <div className="modal-body">
+              <InputField
+                label="템플릿 주제/제목"
+                placeholder="예: 알바 대타 구하기, 스터디 모집"
+                value={customTempTitle}
+                onChange={(e) => setCustomTempTitle(e.target.value)}
+                required
+              />
+
+              <Dropdown
+                label="원하는 격식 수준"
+                options={[
+                  { value: 'high', label: '격식 높음 (👔)' },
+                  { value: 'low', label: '격식 보통 (💬)' },
+                ]}
+                value={customTempFormality}
+                onChange={setCustomTempFormality}
+              />
+
+              <button
+                type="button"
+                className={`ai-correct-btn ${isGeneratingCustomTemp ? 'loading' : ''}`}
+                onClick={handleGenerateCustomTemplateAI}
+                disabled={isGeneratingCustomTemp || !customTempTitle.trim()}
+                style={{ margin: '8px 0 16px 0', width: '100%', minHeight: '42px' }}
+              >
+                {isGeneratingCustomTemp ? (
+                  <><span className="ai-spinner"></span> AI 템플릿 생성 중...</>
+                ) : (
+                  <><span>✨</span> AI로 템플릿 생성하기</>
+                )}
+              </button>
+
+              {customTempError && (
+                <div className="ai-error-box" style={{ marginBottom: '16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span>⚠️ {customTempError}</span>
+                  <button type="button" className="ai-dismiss-btn" onClick={() => setCustomTempError('')}>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <line x1="18" y1="6" x2="6" y2="18"></line>
+                      <line x1="6" y1="6" x2="18" y2="18"></line>
+                    </svg>
+                  </button>
+                </div>
+              )}
+
+              <TextArea
+                label="생성된 템플릿 본문 (수정 가능)"
+                placeholder="AI로 템플릿을 생성하거나 본문을 직접 작성해 주세요."
+                value={customTempContent}
+                onChange={(e) => setCustomTempContent(e.target.value)}
+                required
+                style={{ height: '180px' }}
+              />
+            </div>
+
+            <div className="modal-footer">
+              <Button
+                variant="outline"
+                type="button"
+                onClick={() => setIsCustomTempModalOpen(false)}
+              >
+                취소
+              </Button>
+              <Button variant="primary" type="submit" disabled={!customTempContent.trim()}>
+                저장하기
+              </Button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {/* Modal - 즐겨찾기 이름 지정 */}
       {isFavModalOpen && (
         <div className="modal-overlay">
@@ -1028,7 +1263,7 @@ export default function App() {
                   <div className="chat-screen screen-kakao">
                     <div className="chat-header-kakao">
                       <span className="chat-partner-name">
-                        {currentSituation ? currentSituation.label.split('께')[0] || '받는 사람' : '받는 사람'}
+                        {getPartnerName()}
                       </span>
                     </div>
                     <div className="chat-body-kakao">
@@ -1047,7 +1282,7 @@ export default function App() {
                   <div className="chat-screen screen-sms">
                     <div className="chat-header-sms">
                       <span className="chat-partner-name">
-                        {currentSituation ? currentSituation.label.split('께')[0] || '받는 사람' : '받는 사람'}
+                        {getPartnerName()}
                       </span>
                     </div>
                     <div className="chat-body-sms">
@@ -1065,7 +1300,7 @@ export default function App() {
                   <div className="chat-screen screen-line">
                     <div className="chat-header-line">
                       <span className="chat-partner-name">
-                        {currentSituation ? currentSituation.label.split('께')[0] || '받는 사람' : '받는 사람'}
+                        {getPartnerName()}
                       </span>
                     </div>
                     <div className="chat-body-line">
